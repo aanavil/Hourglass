@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3D Hourglass Timer</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#10161d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hourglass">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="claude:search" content="A free 3D sand timer. You set minutes and seconds, press start, and a glass hourglass with wooden caps drops real falling sand grains while the countdown runs. Drag to rotate it. Warm amber sand on a soft background. Also called a 3D sand timer or countdown hourglass.">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+:root{--bg:#f3efe6;--ink:#2a2420;--muted:#7a6f63;--sand:#d9962b;--panel:#e8e1d2;--btn:#2a2420;--btnink:#f3efe6;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10161d;--ink:#eee6d8;--muted:#8f9aa5;--sand:#f0b44c;--panel:#19222c;--btn:#f0b44c;--btnink:#10161d}}
+:root[data-theme="dark"]{--bg:#10161d;--ink:#eee6d8;--muted:#8f9aa5;--sand:#f0b44c;--panel:#19222c;--btn:#f0b44c;--btnink:#10161d}
+*,*::before,*::after{box-sizing:inherit}
+html{height:100%}
+body{margin:0;min-height:100%;background:radial-gradient(ellipse at 50% 30%,var(--panel),var(--bg) 70%);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px}
+#stage{width:min(88vw,360px);height:min(52vh,420px);touch-action:none;cursor:grab}
+#stage canvas{display:block;width:100%;height:100%}
+.done #stage{animation:pulse 1s ease-in-out 3}
+@keyframes pulse{50%{transform:scale(1.05)}}
+#time{font-family:Fraunces,Georgia,serif;font-size:clamp(46px,15vw,68px);font-variant-numeric:tabular-nums;letter-spacing:.02em;line-height:1}
+#msg{color:var(--muted);min-height:1.3em;margin:0;font-size:15px}
+.set{display:flex;gap:10px;align-items:center;background:var(--panel);padding:8px 14px;border-radius:14px}
+.set label{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:14px}
+input{width:62px;font:inherit;font-size:20px;text-align:center;padding:6px;border-radius:8px;border:1px solid var(--muted);background:var(--bg);color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+button{font:inherit;font-size:16px;padding:10px 22px;border-radius:999px;border:1px solid var(--muted);background:transparent;color:var(--ink);cursor:pointer}
+button.main{background:var(--btn);color:var(--btnink);border-color:var(--btn);min-width:110px}
+button.chip{padding:5px 13px;font-size:14px;color:var(--muted)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--sand);outline-offset:2px}
+button.sw{width:32px;height:32px;padding:0;border-radius:50%;border:2px solid var(--muted)}button.sw.on{outline:3px solid var(--sand);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.done #stage{animation:none}}
+</style>
+</head>
+<body>
+<div id="stage" aria-label="3D hourglass, drag to rotate"></div>
+<div id="time">05:00</div>
+<p id="msg">Set the time and press Start</p>
+<div class="set">
+  <label><input id="h" type="number" min="0" max="99" value="0" inputmode="numeric" aria-label="Hours"> hr</label>
+  <label><input id="m" type="number" min="0" max="999" value="5" inputmode="numeric" aria-label="Minutes"> min</label>
+  <label><input id="s" type="number" min="0" max="59" value="0" inputmode="numeric" aria-label="Seconds"> sec</label>
+</div>
+<div class="row" id="chips"></div>
+<div class="row" id="themes" role="group" aria-label="Theme"></div>
+<div class="row"><button class="main" id="go">Start</button><button id="reset">Reset</button></div>
+<script>
+const $=id=>document.getElementById(id);
+const stage=$("stage");
+const scene=new THREE.Scene();
+const cam=new THREE.PerspectiveCamera(34,1,.1,50);cam.position.set(0,.5,6.4);cam.lookAt(0,0,0);
+const ren=new THREE.WebGLRenderer({antialias:true,alpha:true});
+ren.setPixelRatio(Math.min(devicePixelRatio||1,2));stage.appendChild(ren.domElement);
+function size(){const w=stage.clientWidth,h=stage.clientHeight;ren.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+addEventListener("resize",size);size();
+scene.add(new THREE.AmbientLight(0xffffff,.65));
+const key=new THREE.DirectionalLight(0xffffff,.9);key.position.set(3,4,5);scene.add(key);
+const rim=new THREE.PointLight(0xffd9a0,.6,20);rim.position.set(-4,1,-3);scene.add(rim);
+
+const g=new THREE.Group();scene.add(g);
+const H=1.3;
+const rIn=y=>{const a=Math.min(Math.abs(y)/1.25,1);return .06+.84*Math.pow(Math.sin(a*Math.PI/2),.8)};
+// glass
+const gp=[];for(let i=0;i<=64;i++){const y=-H+2*H*i/64;gp.push(new THREE.Vector2(rIn(y)+.05,y))}
+const glass=new THREE.Mesh(new THREE.LatheGeometry(gp,64),new THREE.MeshPhongMaterial({color:0xbfe0f2,transparent:true,opacity:.2,shininess:140,specular:0xffffff,side:THREE.DoubleSide,depthWrite:false}));
+glass.renderOrder=2;g.add(glass);
+// wooden frame
+const wood=new THREE.MeshStandardMaterial({color:0x6b4423,roughness:.55,metalness:.05});
+[H+.08,-H-.08].forEach(y=>{const c=new THREE.Mesh(new THREE.CylinderGeometry(1.12,1.12,.16,64),wood);c.position.y=y;g.add(c)});
+for(let i=0;i<3;i++){const a=i*2*Math.PI/3+Math.PI/6;const p=new THREE.Mesh(new THREE.CylinderGeometry(.035,.035,2*H+.16,16),new THREE.MeshStandardMaterial({color:0xb08a4a,roughness:.3,metalness:.6}));p.position.set(Math.cos(a)*1.02,0,Math.sin(a)*1.02);g.add(p)}
+// sand
+const sandMat=new THREE.MeshStandardMaterial({color:0xe0a43a,roughness:.95});
+const topSand=new THREE.Mesh(new THREE.BufferGeometry(),sandMat),botSand=new THREE.Mesh(new THREE.BufferGeometry(),sandMat);
+g.add(topSand,botSand);
+// falling grains
+const N=320,pos=new Float32Array(N*3),ph=new Float32Array(N),jx=new Float32Array(N),jz=new Float32Array(N);
+for(let i=0;i<N;i++){ph[i]=Math.random();jx[i]=Math.random()-.5;jz[i]=Math.random()-.5}
+const pg=new THREE.BufferGeometry();pg.setAttribute("position",new THREE.BufferAttribute(pos,3));
+const grains=new THREE.Points(pg,new THREE.PointsMaterial({color:0xe9b04a,size:.035,sizeAttenuation:true}));
+grains.frustumCulled=false;g.add(grains);
+
+function setGeo(mesh,pts){mesh.geometry.dispose();mesh.geometry=pts.length>2?new THREE.LatheGeometry(pts,48):new THREE.BufferGeometry();mesh.visible=pts.length>2}
+function updateSand(f){
+  const V=THREE.Vector2,tp=[],bp=[];
+  const yt=1.2*(1-f);
+  if(yt>.02){const d=1-f;tp.push(new V(0,0));
+    for(let i=0;i<=24;i++){const y=yt*i/24;tp.push(new V(rIn(y)*.97,y))}
+    tp.push(new V(rIn(yt)*.5,yt-.04*d),new V(0,yt-.07*d))}
+  const h=1.15*f;
+  if(h>.01){const top=-H+h;bp.push(new V(0,-H));
+    for(let i=0;i<=30;i++){const y=-H+h*i/30;bp.push(new V(Math.min(rIn(y)*.97,(top-y)*1.45),y))}}
+  setGeo(topSand,tp);setGeo(botSand,bp);
+  return -H+h;
+}
+// timer
+let total=300,left=300,running=false,last=0,pileTop=-H;
+const fmt=t=>{t=Math.ceil(t);const h=Math.floor(t/3600),m=Math.floor(t%3600/60),p=n=>String(n).padStart(2,"0");return (h?p(h)+":":"")+p(m)+":"+p(t%60)};
+const readInputs=()=>{const m=Math.max(0,Math.min(999,parseInt($("m").value)||0)),s=Math.max(0,Math.min(59,parseInt($("s").value)||0));const h=Math.max(0,Math.min(99,parseInt($("h").value)||0));return h*3600+m*60+s};
+let ctx=null;
+function save(){try{localStorage.setItem('hg3d',JSON.stringify({total,left,running,t:Date.now(),h:$('h').value,m:$('m').value,s:$('s').value}))}catch(e){}}
+function restore(){try{const d=JSON.parse(localStorage.getItem('hg3d')||'null');if(!d||!(d.total>=0))return false;$('h').value=d.h||0;$('m').value=d.m;$('s').value=d.s;total=d.total;left=d.left;if(d.running){left=Math.max(0,d.left-(Date.now()-d.t)/1000);if(left<=0){left=0;finish();return true}start();return true}if(left<total&&left>0){$('go').textContent='Resume';$('msg').textContent='Paused'}ui();return true}catch(e){return false}}
+function beep(){try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();[0,.35,.7].forEach(t=>{const o=ctx.createOscillator(),gn=ctx.createGain();o.frequency.value=880;gn.gain.setValueAtTime(.2,ctx.currentTime+t);gn.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+t+.25);o.connect(gn);gn.connect(ctx.destination);o.start(ctx.currentTime+t);o.stop(ctx.currentTime+t+.3)})}catch(e){}}
+function ui(){$("time").textContent=fmt(left);document.title=running?fmt(left)+" · Hourglass":"3D Hourglass Timer"}
+function finish(){running=false;document.body.classList.add("done");$("go").textContent="Start";$("msg").textContent="Time is up!";ui();beep();save()}
+function start(){
+  try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume()}catch(e){}
+  if(left<=0||(left===total&&!running)){total=readInputs();left=total}
+  if(total<=0){$("msg").textContent="Enter a time above zero";return}
+  document.body.classList.remove("done");running=true;last=performance.now();$("go").textContent="Pause";$("msg").textContent="Sand is falling…";save();
+}
+function pause(){running=false;$("go").textContent="Resume";$("msg").textContent="Paused";ui();save()}
+function reset(){running=false;document.body.classList.remove("done");total=left=readInputs();$("go").textContent="Start";$("msg").textContent="Set the time and press Start";ui();save()}
+$("go").onclick=()=>running?pause():start();$("reset").onclick=reset;
+["h","m","s"].forEach(id=>$(id).addEventListener("input",()=>{if(!running&&$("go").textContent!=="Resume")reset()}));
+[[1,"1 min"],[5,"5 min"],[25,"25 min"],[60,"1 hr"]].forEach(([n,l])=>{const b=document.createElement("button");b.className="chip";b.textContent=l;b.onclick=()=>{$("h").value=Math.floor(n/60);$("m").value=n%60;$("s").value=0;reset()};$("chips").appendChild(b)});
+// themes
+const THEMES={auto:{n:"Auto"},
+classic:{n:"Classic",bg:"#f3efe6",panel:"#e8e1d2",ink:"#2a2420",muted:"#7a6f63",sand:"#d9962b",btn:"#2a2420",btnink:"#f3efe6",hex:0xe0a43a},
+sunset:{n:"Sunset",bg:"#2b1420",panel:"#44213a",ink:"#ffe9dc",muted:"#c79aa0",sand:"#ff8a5b",btn:"#ff8a5b",btnink:"#2b1420",hex:0xff9a66},
+ocean:{n:"Ocean",bg:"#0b1f2e",panel:"#12324a",ink:"#e6f4ff",muted:"#86a9c2",sand:"#5fd0ff",btn:"#5fd0ff",btnink:"#0b1f2e",hex:0x5cc8f5},
+forest:{n:"Forest",bg:"#e6efe0",panel:"#cfe0c6",ink:"#1f2e22",muted:"#5d7a63",sand:"#4f9a4a",btn:"#1f2e22",btnink:"#e6efe0",hex:0x6fae5a},
+neon:{n:"Neon",bg:"#0a0a14",panel:"#1b1b36",ink:"#f2f0ff",muted:"#8c88b8",sand:"#c26bff",btn:"#c26bff",btnink:"#0a0a14",hex:0xc26bff}};
+function applyTheme(k){
+  const t=THEMES[k]||THEMES.auto,r=document.documentElement.style;
+  ["bg","panel","ink","muted","sand","btn","btnink"].forEach(p=>t.bg?r.setProperty("--"+p,t[p]):r.removeProperty("--"+p));
+  const hex=t.hex||(matchMedia("(prefers-color-scheme:dark)").matches?0xf0b44c:0xe0a43a);
+  sandMat.color.setHex(hex);grains.material.color.setHex(hex);
+  document.querySelectorAll("#themes .sw").forEach(b=>b.classList.toggle("on",b.dataset.k===k));
+  try{localStorage.setItem("hg3dtheme",k)}catch(e){}
+}
+Object.keys(THEMES).forEach(k=>{const t=THEMES[k],b=document.createElement("button");b.className="sw";b.dataset.k=k;b.title=t.n;b.setAttribute("aria-label",t.n+" theme");
+  b.style.background=t.bg?`linear-gradient(135deg,${t.bg} 50%,${t.sand} 50%)`:"linear-gradient(135deg,#f3efe6 50%,#10161d 50%)";
+  b.onclick=()=>applyTheme(k);$("themes").appendChild(b)});
+let savedTheme="auto";try{savedTheme=localStorage.getItem("hg3dtheme")||"auto"}catch(e){}
+applyTheme(savedTheme);
+// drag to rotate
+let drag=false,px=0,py=0;g.rotation.x=.12;
+stage.addEventListener("pointerdown",e=>{drag=true;px=e.clientX;py=e.clientY;stage.setPointerCapture(e.pointerId)});
+stage.addEventListener("pointermove",e=>{if(!drag)return;g.rotation.y+=(e.clientX-px)*.01;g.rotation.x=Math.max(-.6,Math.min(.6,g.rotation.x+(e.clientY-py)*.005));px=e.clientX;py=e.clientY});
+["pointerup","pointercancel"].forEach(ev=>stage.addEventListener(ev,()=>drag=false));
+// loop
+let prev=performance.now();
+function loop(now){
+  const dt=Math.min((now-prev)/1000,.1);prev=now;
+  if(running){left=Math.max(0,left-(now-last)/1000);last=now;ui();if(left<=0)finish()}
+  const f=total>0?1-left/total:0;
+  pileTop=updateSand(f);
+  const flow=running&&left>0&&1.2*(1-f)>.02;
+  grains.visible=flow;
+  if(flow){
+    const p=pg.attributes.position.array,y0=.03,y1=pileTop+.02;
+    for(let i=0;i<N;i++){ph[i]=(ph[i]+dt*1.3)%1;const t=ph[i],y=y0+(y1-y0)*t*t;
+      p[i*3]=jx[i]*.05*(.3+t);p[i*3+1]=y;p[i*3+2]=jz[i]*.05*(.3+t)}
+    pg.attributes.position.needsUpdate=true;
+  }
+  if(!drag)g.rotation.y+=dt*.3;
+  ren.render(scene,cam);requestAnimationFrame(loop);
+}
+if(!restore())reset();requestAnimationFrame(loop);
+</script>
+<script>
+if("serviceWorker" in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+document.getElementById("go").addEventListener("click",()=>{try{if("Notification" in window&&Notification.permission==="default")Notification.requestPermission()}catch(e){}});
+const _beep=beep;
+beep=function(){_beep();try{if("Notification" in window&&Notification.permission==="granted"&&navigator.serviceWorker)navigator.serviceWorker.ready.then(r=>r.showNotification("Time is up!",{body:"Your hourglass has run out.",icon:"icons/icon-192.png",tag:"hourglass",renotify:true,vibrate:[200,100,200]}))}catch(e){}};
+</script>
+</body>
+</html>
